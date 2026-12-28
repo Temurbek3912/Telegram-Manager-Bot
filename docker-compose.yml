@@ -1,0 +1,97 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: bot_user
+      POSTGRES_PASSWORD: bot_password
+      POSTGRES_DB: manager_bot
+    ports:
+      # Только localhost: ноутбук-сервер может сидеть в общей Wi-Fi-сети, а
+      # пароль по умолчанию известен всем, кто читал репозиторий. Боту и
+      # Celery порт наружу не нужен — они ходят в БД по сети docker-compose
+      # (хост "db"). Порт оставлен лишь для ручной отладки с этого же ПК.
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bot_user -d manager_bot"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      # Redis без пароля — тем более только localhost, см. комментарий у db.
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  bot:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./storage:/app/storage
+      # Тот же файл модели, что и у celery ниже — nsfw_filter проверяет
+      # ФОТО синхронно прямо в процессе бота (не через Celery), только
+      # видео уходит в отдельную очередь. Без этого тома здесь фото не
+      # проверялись бы, даже если модель есть у celery.
+      # БЕЗ :ro, и это не случайность: ниже внутрь /app/models монтируется
+      # ещё один том (insightface). Docker не может создать точку
+      # монтирования внутри каталога, смонтированного только для чтения, —
+      # контейнер упал бы при старте с "read-only file system". Если
+      # захотите вернуть :ro, сначала создайте на хосте ./models/insightface
+      # и не монтируйте поверх него отдельный том.
+      - ./models:/app/models
+      # face_search: ФОТО тоже проверяется синхронно в процессе бота.
+      # insightface сам скачивает сюда файлы весов при первом
+      # использовании, ему нужна запись.
+      - ./insightface_models:/app/models/insightface
+    command: python -m app.main
+
+  celery:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      # Тот же файл, что у bot выше — celery проверяет ВИДЕО через
+      # media_processing (см. app/modules/nsfw_filter/tasks.py). Без этого
+      # тома модуль включается в /settings, но ничего не проверяет
+      # (fail open, см. app/modules/nsfw_filter/classifier.py). Почему без
+      # :ro — см. комментарий у bot.
+      - ./models:/app/models
+      # Тот же кеш моделей insightface, что и у bot — иначе видео (тут) и
+      # фото (там) скачали бы модель дважды, в два разных места.
+      - ./insightface_models:/app/models/insightface
+    # worker+beat одним процессом — достаточно для нагрузки этого продукта
+    # на старте (см. docstring в app/celery_app.py). Когда видео из
+    # nsfw_filter станет заметно нагружать сервер, media_processing стоит
+    # вынести в отдельный сервис с собственной конкурентностью — например:
+    #
+    #   celery-media:
+    #     build: .
+    #     env_file: .env
+    #     depends_on: [db, redis]
+    #     command: celery -A app.celery_app worker -Q media_processing -c 2 -l info
+    #
+    # и убрать media_processing из очередей воркера ниже (-Q celery).
+    command: celery -A app.celery_app worker --beat -l info
+
+volumes:
+  pg_data:

@@ -1,0 +1,25 @@
+# Секреты: .env с токеном бота подаётся в контейнер в рантайме через
+# env_file в docker-compose.yml и НЕ должен оседать в слоях образа.
+.env
+.env.*
+!.env.example
+
+# Служебное и мусор
+.git
+.github
+.gitignore
+**/__pycache__/
+**/*.pyc
+.pytest_cache/
+
+# Данные, которые монтируются томами (см. docker-compose.yml), а не
+# запекаются в образ: медиа, модели NSFW и insightface.
+storage/
+models/
+insightface_models/
+
+# Не нужно в рабочем образе
+tests/
+docs/
+*.md
+*.bat

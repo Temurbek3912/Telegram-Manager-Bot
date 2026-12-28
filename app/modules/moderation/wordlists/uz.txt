@@ -1,0 +1,2 @@
+# Taqiqlangan so'zlar ro'yxati (o'zbekcha). Har bir qatorda bitta so'z.
+# Yetkazib berishda ataylab bo'sh qoldirilgan — shu papkadagi README.md ga qarang.

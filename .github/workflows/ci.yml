@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        # Тот же порядок, что в Dockerfile: insightface собирается из
+        # исходников и в setup.py импортирует numpy/Cython — им нужно быть
+        # установленными ДО него, а build isolation это окружение прячет.
+        run: |
+          pip install setuptools wheel Cython "$(grep -E '^numpy==' requirements.txt)"
+          pip install --no-build-isolation -r requirements.txt
+
+      - name: Compile-check every .py file
+        run: python -m compileall -q app migrations
+
+      - name: Import full app (catches real cross-module errors, not just syntax)
+        # py_compile проверяет только синтаксис одного файла в изоляции — не
+        # заметит, например, опечатку в имени функции, импортируемой из
+        # другого модуля. Полный импорт app.main тянет за собой ВСЕ роутеры
+        # и middleware проекта (см. app/main.py) — тут это единственная
+        # проверка такого рода: в песочнице разработки не было доступа в
+        # интернет, чтобы поставить aiogram/SQLAlchemy/Celery и попробовать
+        # реально импортировать этот файл (см. HANDOFF.md).
+        env:
+          BOT_TOKEN: "000000:CI-fake-token-not-real"
+          DATABASE_URL: "postgresql+asyncpg://user:pass@localhost/db"
+          DATABASE_URL_SYNC: "postgresql+psycopg2://user:pass@localhost/db"
+        run: python -c "import app.main"
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
+  migrations:
+    runs-on: ubuntu-latest
+    # Реальный Postgres, а не просто чтение revision/down_revision из файлов
+    # миграций — проверяет то, что песочница разработки проверить не могла:
+    # что каждая ревизия действительно ПРИМЕНЯЕТСЯ без ошибок (опечатка в
+    # имени колонки, неверная ссылка на таблицу для FK и т.п.).
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: bot_user
+          POSTGRES_PASSWORD: bot_password
+          POSTGRES_DB: manager_bot
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U bot_user -d manager_bot"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        # Тот же порядок, что в Dockerfile: insightface собирается из
+        # исходников и в setup.py импортирует numpy/Cython — им нужно быть
+        # установленными ДО него, а build isolation это окружение прячет.
+        run: |
+          pip install setuptools wheel Cython "$(grep -E '^numpy==' requirements.txt)"
+          pip install --no-build-isolation -r requirements.txt
+
+      - name: Apply all Alembic migrations (0001 -> head) against a real Postgres
+        env:
+          BOT_TOKEN: "000000:CI-fake-token-not-real"
+          DATABASE_URL: "postgresql+asyncpg://bot_user:bot_password@localhost:5432/manager_bot"
+          DATABASE_URL_SYNC: "postgresql+psycopg2://bot_user:bot_password@localhost:5432/manager_bot"
+        run: alembic upgrade head
+
+      - name: Downgrade back to base (проверяет, что downgrade() тоже не сломан)
+        env:
+          BOT_TOKEN: "000000:CI-fake-token-not-real"
+          DATABASE_URL: "postgresql+asyncpg://bot_user:bot_password@localhost:5432/manager_bot"
+          DATABASE_URL_SYNC: "postgresql+psycopg2://bot_user:bot_password@localhost:5432/manager_bot"
+        run: alembic downgrade base

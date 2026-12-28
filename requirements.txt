@@ -1,0 +1,72 @@
+# Bot core
+aiogram==3.15.0
+
+# Web/API (нужен для Mini App и вебхуков платежей — Фаза 4-5, но FastAPI
+# уже используется в Фазе 1 для health-check эндпоинта)
+fastapi==0.115.6
+uvicorn[standard]==0.32.1
+
+# DB
+sqlalchemy==2.0.36
+alembic==1.14.0
+asyncpg==0.30.0
+psycopg2-binary==2.9.10
+
+# Config
+# pydantic<2.10 — ограничение aiogram==3.15.0 (в его метаданных pydantic
+# ограничен сверху версией 2.10). С 2.10.3 pip падает на этапе разрешения
+# зависимостей ещё до скачивания и сборки — это и есть "ошибка в
+# requirements". Оговорка: сверить метаданные aiogram с PyPI из песочницы
+# не удалось (нет сети) — вывод сделан по описанию ошибки и по знанию
+# пакета, поэтому первая реальная сборка остаётся окончательной проверкой.
+# 2.9.2 безопасна и в том случае, если ограничения нет: код использует
+# только Field/BaseSettings/SettingsConfigDict (app/config.py), а
+# pydantic-settings 2.6.1 требует pydantic>=2.7, fastapi 0.115.6 — <3.
+pydantic==2.9.2
+pydantic-settings==2.6.1
+
+# Cache/queue (Фаза 2: дайджесты, напоминания, отложенный постинг)
+redis==5.2.1
+celery==5.4.0
+
+# Изображения (антифрод-модуль: EXIF, dHash, водяные знаки)
+Pillow==11.0.0
+# 1.x, не 2.x: insightface==0.7.3 (ниже) старше релиза numpy 2.0 и рассчитан
+# на старый ABI — с numpy 2.x у него типична ошибка сборки/импорта
+# Cython-расширений. Нигде в проекте нет вызовов, специфичных для numpy
+# 2.x (только asarray/frombuffer/transpose/expand_dims). ЭТО ПРЕДОСТОРОЖНОСТЬ,
+# а не подтверждённая причина сбоя: реальную причину первой неудачной
+# сборки дал конфликт pydantic/aiogram выше. Dockerfile и CI берут версию
+# numpy прямо из этой строки (grep '^numpy==') — не переименовывайте её.
+numpy==1.26.4
+
+# NSFW-фильтр (app/modules/nsfw_filter) — инференс ONNX-модели.
+# ВАЖНО: сам файл весов модели сюда не входит и не может быть установлен
+# через pip — см. docstring app/modules/nsfw_filter/classifier.py.
+onnxruntime==1.20.1
+
+# Видео для nsfw_filter (app/modules/nsfw_filter/video.py, tasks.py) —
+# декодирование кадров без внешнего бинаря ffmpeg. headless-сборка: на
+# сервере без дисплея GUI-функции opencv-python не нужны и тянут лишние
+# системные библиотеки (libGL и т.п.).
+opencv-python-headless==4.10.0.84
+
+# Поиск по лицу (app/modules/face_search) — self-hosted, без внешнего API
+# (см. docstring engine.py). Тянет за собой scipy, scikit-learn,
+# scikit-image, matplotlib, onnx, albumentations, easydict — это и есть
+# "тяжёлые библиотеки" в логе сборки; первая сборка с ними долгая.
+# ВАЖНО 1: на PyPI у insightface 0.7.3 нет готового колеса — он собирается
+# из исходников (Cython-расширение), поэтому образу нужны компилятор
+# (build-essential) и numpy/Cython ДО его установки, а pip запускается с
+# --no-build-isolation — см. Dockerfile и .github/workflows/ci.yml.
+# ВАЖНО 2: файлы весов моделей (buffalo_l) НЕ входят в этот pip-пакет — он
+# скачивает их сам при первом использовании (см. FACE_SEARCH_MODEL_ROOT
+# в .env.example).
+insightface==0.7.3
+
+# Логирование
+structlog==24.4.0
+
+# Тесты
+pytest==8.3.4
+pytest-asyncio==0.24.0
